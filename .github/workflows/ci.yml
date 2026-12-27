@@ -57,10 +57,13 @@ jobs:
       matrix:
         include:
           - name: default (coalesce-multiget)
+            cache_key: default
             flags: ""
           - name: no-default-features
+            cache_key: no-default-features
             flags: "--no-default-features"
           - name: io-uring-multiget
+            cache_key: io-uring-multiget
             flags: "--features io-uring-multiget"
     steps:
       - name: Checkout
@@ -77,6 +80,8 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.cache_key }}
 
       - name: Run tests
         run: cargo test ${{ matrix.flags }}
