@@ -266,9 +266,7 @@ unsafe extern "C" fn multi_get_async_trampoline(
     num_items: size_t,
 ) {
     let tx = unsafe {
-        Box::from_raw(
-            user_data.cast::<oneshot::Sender<Vec<Result<Option<Bytes>, StoreError>>>>(),
-        )
+        Box::from_raw(user_data.cast::<oneshot::Sender<Vec<Result<Option<Bytes>, StoreError>>>>())
     };
     let mut out = Vec::with_capacity(num_items);
     if num_items > 0 && !items.is_null() {

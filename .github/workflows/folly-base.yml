@@ -1,0 +1,134 @@
+name: Build Folly Base Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      rust_rocksdb_ref:
+        description: "rust-rocksdb git ref for scripts/build_folly.sh"
+        required: true
+        default: "v0.55.0"
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile.folly-base"
+      - ".github/workflows/folly-base.yml"
+
+concurrency:
+  group: folly-base-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}-folly-base
+  DEFAULT_RUST_ROCKSDB_REF: v0.55.0
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve image coordinates
+        id: meta
+        run: |
+          IMAGE="${REGISTRY}/${IMAGE_NAME,,}"
+          REF="${{ inputs.rust_rocksdb_ref || env.DEFAULT_RUST_ROCKSDB_REF }}"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.folly-base
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            RUST_ROCKSDB_REF=${{ steps.meta.outputs.ref }}
+          provenance: false
+          outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.ref }}
+            org.opencontainers.image.licenses=MIT
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: folly-base-digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge multi-arch manifest
+    runs-on: ubuntu-24.04
+    needs: build
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: folly-base-digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push manifest list
+        run: |
+          set -euo pipefail
+          IMAGE="${REGISTRY}/${IMAGE_NAME,,}"
+          REF="${{ inputs.rust_rocksdb_ref || env.DEFAULT_RUST_ROCKSDB_REF }}"
+          cd /tmp/digests
+          SOURCES=()
+          for f in *; do
+            SOURCES+=("${IMAGE}@sha256:${f}")
+          done
+          docker buildx imagetools create \
+            -t "${IMAGE}:${REF}" \
+            -t "${IMAGE}:latest" \
+            "${SOURCES[@]}"
+          docker buildx imagetools inspect "${IMAGE}:${REF}"

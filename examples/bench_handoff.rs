@@ -27,7 +27,10 @@ use clap::Parser;
 use tokio::sync::{Semaphore, oneshot};
 
 #[derive(Debug, Parser)]
-#[command(name = "bench_handoff", about = "Controlled async -> sync handoff microbenchmark")]
+#[command(
+    name = "bench_handoff",
+    about = "Controlled async -> sync handoff microbenchmark"
+)]
 struct Args {
     #[arg(long, default_value_t = 1)]
     workers: usize,
@@ -181,12 +184,7 @@ fn percentile(sorted: &[u64], pct: f64) -> f64 {
     sorted[idx] as f64 / 1000.0
 }
 
-fn run_paced(
-    mode: Mode,
-    target_rps: u64,
-    args: &Args,
-    work_iters: u64,
-) -> RunResult {
+fn run_paced(mode: Mode, target_rps: u64, args: &Args, work_iters: u64) -> RunResult {
     let rt = build_runtime(mode, args);
     let epoch = RUN_EPOCH.fetch_add(1, Ordering::Relaxed);
     let thread_count = Arc::new(AtomicUsize::new(0));
@@ -509,7 +507,10 @@ fn main() {
         println!();
     }
 
-    println!("--- Unpaced max throughput (closed-loop, {} callers) ---", args.callers);
+    println!(
+        "--- Unpaced max throughput (closed-loop, {} callers) ---",
+        args.callers
+    );
     for &mode in &modes {
         let r = run_unpaced_ceiling(mode, &args, work_iters);
         println!(

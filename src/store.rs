@@ -437,7 +437,10 @@ impl KvStore {
             "io_uring_coroutines"
         } else if cfg!(feature = "io-uring-coroutines") {
             "io_uring_coroutines_sync_fallback"
-        } else if cfg!(all(feature = "io-uring-multiget", feature = "coalesce-multiget")) {
+        } else if cfg!(all(
+            feature = "io-uring-multiget",
+            feature = "coalesce-multiget"
+        )) {
             "flume_pool_coalesced_io_uring_multiget"
         } else if cfg!(feature = "io-uring-multiget") {
             "flume_pool_io_uring_multiget"
@@ -612,8 +615,7 @@ impl KvStore {
         }
         let db = Arc::clone(&self.inner.db);
         tokio::task::spawn_blocking(move || {
-            db.flush()
-                .map_err(|e| StoreError::RocksDb(e.into_string()))
+            db.flush().map_err(|e| StoreError::RocksDb(e.into_string()))
         })
         .await
         .map_err(|_| StoreError::Closed)?
@@ -905,11 +907,7 @@ fn compute_scan_bounds(params: &ScanParams) -> (Option<Vec<u8>>, Option<Vec<u8>>
     (lower, upper)
 }
 
-fn run_scan(
-    db: &DB,
-    params: ScanParams,
-    chunk_tx: flume::Sender<Result<Vec<KvItem>, StoreError>>,
-) {
+fn run_scan(db: &DB, params: ScanParams, chunk_tx: flume::Sender<Result<Vec<KvItem>, StoreError>>) {
     let (lower, upper) = compute_scan_bounds(&params);
     if let (Some(lb), Some(ub)) = (&lower, &upper)
         && lb >= ub
@@ -939,7 +937,8 @@ fn run_scan(
         iter.seek_to_first();
     }
 
-    let mut chunk = Vec::with_capacity(SCAN_CHUNK_MAX_ITEMS.min(params.limit.unwrap_or(usize::MAX)));
+    let mut chunk =
+        Vec::with_capacity(SCAN_CHUNK_MAX_ITEMS.min(params.limit.unwrap_or(usize::MAX)));
     let mut chunk_bytes = 0usize;
     let mut emitted = 0usize;
 
@@ -1217,15 +1216,11 @@ mod tests {
             Err(StoreError::Closed)
         ));
         assert!(matches!(
-            store
-                .multi_get(vec![], true, ReadOpts::default())
-                .await,
+            store.multi_get(vec![], true, ReadOpts::default()).await,
             Err(StoreError::Closed)
         ));
         assert!(matches!(
-            store
-                .write_batch(vec![], WriteOpts::default())
-                .await,
+            store.write_batch(vec![], WriteOpts::default()).await,
             Err(StoreError::Closed)
         ));
         assert!(matches!(store.flush().await, Err(StoreError::Closed)));
@@ -1263,7 +1258,10 @@ mod tests {
             seen.extend(items);
         }
 
-        assert!(chunks >= 2, "expected byte-budget chunking, got {chunks} chunk(s)");
+        assert!(
+            chunks >= 2,
+            "expected byte-budget chunking, got {chunks} chunk(s)"
+        );
         assert_eq!(seen.len(), 8);
         for (i, item) in seen.iter().enumerate() {
             assert_eq!(item.key, Bytes::from(format!("big:{i:02}")));
@@ -1378,7 +1376,10 @@ mod tests {
         // Batch 2 -> L1
         for i in 100..200u32 {
             raw_db
-                .put(format!("k:{i:05}").as_bytes(), format!("val-{i}").as_bytes())
+                .put(
+                    format!("k:{i:05}").as_bytes(),
+                    format!("val-{i}").as_bytes(),
+                )
                 .expect("put L1");
         }
         raw_db.flush().expect("flush L1");
@@ -1391,7 +1392,10 @@ mod tests {
         // Batch 3 -> stays in L0
         for i in 200..300u32 {
             raw_db
-                .put(format!("k:{i:05}").as_bytes(), format!("val-{i}").as_bytes())
+                .put(
+                    format!("k:{i:05}").as_bytes(),
+                    format!("val-{i}").as_bytes(),
+                )
                 .expect("put L0");
         }
         raw_db.flush().expect("flush L0");
@@ -1452,10 +1456,7 @@ mod tests {
             .expect("multi_get across levels");
 
         assert_eq!(results.len(), 4);
-        assert_eq!(
-            results[0].as_ref().unwrap().as_ref().unwrap().len(),
-            256
-        );
+        assert_eq!(results[0].as_ref().unwrap().as_ref().unwrap().len(), 256);
         assert_eq!(
             results[1].as_ref().unwrap().as_deref(),
             Some(b"val-150".as_slice())

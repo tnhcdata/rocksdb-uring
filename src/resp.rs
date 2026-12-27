@@ -92,10 +92,7 @@ fn try_parse_command(buf: &mut BytesMut) -> ParseResult {
     }
 
     let frame = buf.split_to(pos).freeze();
-    let args = spans
-        .into_iter()
-        .map(|(s, e)| frame.slice(s..e))
-        .collect();
+    let args = spans.into_iter().map(|(s, e)| frame.slice(s..e)).collect();
     ParseResult::Complete(args)
 }
 
@@ -434,9 +431,8 @@ mod tests {
     #[test]
     fn try_parse_command_handles_complete_binary_incomplete_and_pipelined_frames() {
         // Binary payload containing NUL and CRLF, plus empty bulk string.
-        let mut buf = BytesMut::from(
-            &b"*4\r\n$3\r\nSET\r\n$2\r\nk1\r\n$6\r\na\r\n\x00bc\r\n$0\r\n\r\n"[..],
-        );
+        let mut buf =
+            BytesMut::from(&b"*4\r\n$3\r\nSET\r\n$2\r\nk1\r\n$6\r\na\r\n\x00bc\r\n$0\r\n\r\n"[..]);
         match try_parse_command(&mut buf) {
             ParseResult::Complete(args) => {
                 assert_eq!(
@@ -459,13 +455,19 @@ mod tests {
         for &byte in &full[..full.len() - 1] {
             partial.put_u8(byte);
             let len_before = partial.len();
-            assert!(matches!(try_parse_command(&mut partial), ParseResult::Incomplete));
+            assert!(matches!(
+                try_parse_command(&mut partial),
+                ParseResult::Incomplete
+            ));
             assert_eq!(partial.len(), len_before);
         }
         partial.put_u8(full[full.len() - 1]);
         match try_parse_command(&mut partial) {
             ParseResult::Complete(args) => {
-                assert_eq!(args, vec![Bytes::from_static(b"GET"), Bytes::from_static(b"foo")]);
+                assert_eq!(
+                    args,
+                    vec![Bytes::from_static(b"GET"), Bytes::from_static(b"foo")]
+                );
             }
             _ => panic!("expected complete frame after final byte"),
         }
@@ -480,7 +482,10 @@ mod tests {
         }
         match try_parse_command(&mut pipelined) {
             ParseResult::Complete(args) => {
-                assert_eq!(args, vec![Bytes::from_static(b"GET"), Bytes::from_static(b"a")]);
+                assert_eq!(
+                    args,
+                    vec![Bytes::from_static(b"GET"), Bytes::from_static(b"a")]
+                );
             }
             _ => panic!("expected second pipelined frame"),
         }
@@ -499,7 +504,10 @@ mod tests {
             (too_many_args.as_bytes(), "array length exceeds limit"),
             (b"*1\r\n+PING\r\n", "expected bulk string '$'"),
             (b"*1\r\n$xyz\r\n", "invalid bulk string length"),
-            (too_large_bulk.as_bytes(), "bulk string length exceeds limit"),
+            (
+                too_large_bulk.as_bytes(),
+                "bulk string length exceeds limit",
+            ),
             (overflow_bulk.as_bytes(), "bulk string length exceeds limit"),
             (b"*1\r\n$3\r\nGETXX", "missing CRLF after bulk string"),
         ];
@@ -507,7 +515,10 @@ mod tests {
             let mut buf = BytesMut::from(*input);
             match try_parse_command(&mut buf) {
                 ParseResult::Error(msg) => assert_eq!(msg, *expected_err),
-                _ => panic!("expected parse error for {:?}", String::from_utf8_lossy(input)),
+                _ => panic!(
+                    "expected parse error for {:?}",
+                    String::from_utf8_lossy(input)
+                ),
             }
         }
     }

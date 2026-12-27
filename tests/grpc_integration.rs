@@ -63,10 +63,7 @@ impl TestHarness {
     }
 }
 
-async fn collect_scan(
-    client: &mut KvClient<Channel>,
-    req: ScanRequest,
-) -> Vec<(Bytes, Bytes)> {
+async fn collect_scan(client: &mut KvClient<Channel>, req: ScanRequest) -> Vec<(Bytes, Bytes)> {
     let mut stream = client.scan(req).await.expect("scan").into_inner();
     let mut out = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -244,8 +241,14 @@ async fn multi_get_and_concurrent_coalesced_gets() {
         .expect("sorted multi_get")
         .into_inner();
     assert_eq!(sorted_resp.items.len(), 3);
-    assert_eq!(sorted_resp.items[0].value, Some(Bytes::from_static(b"v:0002")));
-    assert_eq!(sorted_resp.items[1].value, Some(Bytes::from_static(b"v:0010")));
+    assert_eq!(
+        sorted_resp.items[0].value,
+        Some(Bytes::from_static(b"v:0002"))
+    );
+    assert_eq!(
+        sorted_resp.items[1].value,
+        Some(Bytes::from_static(b"v:0010"))
+    );
     assert_eq!(sorted_resp.items[2].value, None);
 
     // Empty MultiGet succeeds with empty items.
@@ -460,7 +463,10 @@ async fn scan_bounds_prefix_reverse_limit_keys_only_and_chunking() {
         chunk_count += 1;
         total += chunk.items.len();
     }
-    assert!(chunk_count >= 2, "expected multiple chunks, got {chunk_count}");
+    assert!(
+        chunk_count >= 2,
+        "expected multiple chunks, got {chunk_count}"
+    );
     assert_eq!(total, 300);
 
     // Reverse bounded scan with limit & keys_only.

@@ -13,8 +13,10 @@
 #
 # Build & run Linux benchmark image (compares io_uring ON vs OFF, plus bench_handoff):
 #   docker build --target bench -t rocksdb-kv-bench .
-#   docker run --rm --security-opt seccomp=unconfined rocksdb-kv-bench /usr/local/bin/bench_kv_no_uring
-#   docker run --rm --security-opt seccomp=unconfined rocksdb-kv-bench /usr/local/bin/bench_kv_uring
+#   docker run --rm --security-opt seccomp=unconfined rocksdb-kv-bench \
+#     /usr/local/bin/bench_kv_no_uring --protocol resp
+#   docker run --rm --security-opt seccomp=unconfined rocksdb-kv-bench \
+#     /usr/local/bin/bench_kv_uring --protocol resp
 #   docker run --rm rocksdb-kv-bench /usr/local/bin/bench_handoff --workers 1 --callers 128
 
 FROM rust:1-trixie AS builder

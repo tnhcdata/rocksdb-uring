@@ -7,9 +7,7 @@ use tonic::{Request, Response, Status};
 
 use crate::pb;
 use crate::pb::kv_server::{Kv, KvServer};
-use crate::store::{
-    KvItem, KvStore, ReadOpts, ScanParams, StoreError, WriteMutation, WriteOpts,
-};
+use crate::store::{KvItem, KvStore, ReadOpts, ScanParams, StoreError, WriteMutation, WriteOpts};
 
 #[derive(Clone)]
 pub struct KvService {
@@ -34,7 +32,11 @@ fn map_store_error(err: StoreError) -> Status {
     }
 }
 
-fn map_read_opts(opts: Option<pb::ReadOpts>, default_fill_cache: bool, default_verify: bool) -> ReadOpts {
+fn map_read_opts(
+    opts: Option<pb::ReadOpts>,
+    default_fill_cache: bool,
+    default_verify: bool,
+) -> ReadOpts {
     match opts {
         Some(o) => ReadOpts {
             fill_cache: o.fill_cache.unwrap_or(default_fill_cache),
@@ -77,7 +79,10 @@ fn map_chunk(res: Result<Vec<KvItem>, StoreError>) -> Result<pb::ScanChunk, Stat
 impl Kv for KvService {
     type ScanStream = Pin<Box<dyn Stream<Item = Result<pb::ScanChunk, Status>> + Send + 'static>>;
 
-    async fn get(&self, request: Request<pb::GetRequest>) -> Result<Response<pb::GetResponse>, Status> {
+    async fn get(
+        &self,
+        request: Request<pb::GetRequest>,
+    ) -> Result<Response<pb::GetResponse>, Status> {
         let req = request.into_inner();
         let defaults = self.store.default_read_opts();
         let opts = map_read_opts(req.opts, defaults.fill_cache, defaults.verify_checksums);

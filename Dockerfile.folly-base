@@ -1,0 +1,44 @@
+# Reusable Debian 13 (trixie) builder base image with Rust, GCC 14.2, Folly, and
+# liburing >= 2.15 pre-built via `rust-rocksdb`'s official `scripts/build_folly.sh`.
+#
+# Published by `.github/workflows/folly-base.yml` as:
+#   ghcr.io/tnhcdata/rocksdb-uring-folly-base:<RUST_ROCKSDB_REF>
+#
+# Local build:
+#   docker build -f Dockerfile.folly-base -t rocksdb-uring-folly-base:v0.55.0 .
+#   docker build -f Dockerfile.io-uring-coroutines \
+#     --build-arg FOLLY_BASE_IMAGE=rocksdb-uring-folly-base:v0.55.0 \
+#     -t rocksdb-kv-coroutines .
+
+FROM rust:1-trixie
+
+ARG RUST_ROCKSDB_REF=v0.55.0
+
+ENV DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git \
+    build-essential \
+    cmake ninja-build python3 python3-pip pkg-config patchelf \
+    wget \
+    libssl-dev \
+    zlib1g-dev libbz2-dev autoconf automake libtool \
+    clang libclang-dev llvm \
+    protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+# Build Folly + liburing >= 2.15 using rust-rocksdb's official script.
+RUN git clone --depth 1 --branch "${RUST_ROCKSDB_REF}" https://github.com/zaidoon1/rust-rocksdb.git /opt/rust-rocksdb \
+ && cd /opt/rust-rocksdb \
+ && (git submodule update --init --recursive --depth 1 || git submodule update --init --recursive) \
+ && ROCKSDB_FOLLY_SCRATCH_DIR=/opt/folly-build ./scripts/build_folly.sh \
+ && rm -rf /opt/rust-rocksdb
+
+ENV ROCKSDB_FOLLY_INSTALL_PATH=/opt/folly-build/installed
+# Align RocksDB's Folly MallocImpl.h with libfolly.a's ELF weak symbols.
+ENV CXXFLAGS="-DFOLLY_HAVE_WEAK_SYMBOLS=1"
+
+LABEL org.opencontainers.image.source="https://github.com/tnhcdata/rocksdb-uring" \
+      org.opencontainers.image.description="Pre-built Rust + Folly + liburing builder base image for rocksdb-uring" \
+      org.opencontainers.image.licenses="MIT"

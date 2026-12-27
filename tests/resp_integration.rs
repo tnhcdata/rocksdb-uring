@@ -125,7 +125,9 @@ async fn mset_mget_sorted_and_unsorted_pipelining_and_admin() {
 
     // Pipeline MSET + unsorted MGET + sorted MGET in a single write.
     let mut pipeline = Vec::new();
-    pipeline.extend_from_slice(&resp_cmd(&[b"MSET", b"k1", b"v1", b"k2", b"v2", b"k3", b"v3"]));
+    pipeline.extend_from_slice(&resp_cmd(&[
+        b"MSET", b"k1", b"v1", b"k2", b"v2", b"k3", b"v3",
+    ]));
     pipeline.extend_from_slice(&resp_cmd(&[b"MGET", b"k3", b"missing", b"k1"]));
     pipeline.extend_from_slice(&resp_cmd(&[b"MGET", b"k1", b"k2", b"k3"]));
 
@@ -243,7 +245,10 @@ async fn graceful_shutdown_closes_idle_connections_and_drains_cleanly() {
 
     let mut eof = [0u8; 1];
     assert_eq!(
-        idle_conn.read(&mut eof).await.expect("read eof after shutdown"),
+        idle_conn
+            .read(&mut eof)
+            .await
+            .expect("read eof after shutdown"),
         0
     );
     h.store.shutdown();

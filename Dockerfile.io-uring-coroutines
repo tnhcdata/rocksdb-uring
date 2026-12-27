@@ -1,15 +1,21 @@
 # Multi-stage Linux build for `rocksdb-kv` with full `rust-rocksdb` `io-uring`
 # + `coroutines` (Folly `IoUringBackend` cross-SST `DB::GetAsync` / `DB::MultiGetAsync`).
 #
-# Uses Debian 13 (trixie) — ships GCC 14.2 by default (clean Folly C++20 + libunwind
-# builds) and produces a lean `debian:trixie-slim` runtime image with only the
-# `rocksdb-kv` binary and its 3 runtime shared libraries (liburing, libglog, libgflags).
+# Uses the pre-built Folly + liburing >= 2.15 base image from `Dockerfile.folly-base`
+# and produces a lean `debian:trixie-slim` runtime image with only the `rocksdb-kv`
+# binary and its 3 runtime shared libraries (liburing, libglog, libgflags).
 #
-# Build lean runtime image (cold Folly build takes ~15-30 min; cached in Docker layer):
+# Build lean runtime image:
 #   docker build -f Dockerfile.io-uring-coroutines -t rocksdb-kv-coroutines .
 #
+# Or build against a locally built Folly base image:
+#   docker build -f Dockerfile.folly-base -t rocksdb-uring-folly-base:local .
+#   docker build -f Dockerfile.io-uring-coroutines \
+#     --build-arg FOLLY_BASE_IMAGE=rocksdb-uring-folly-base:local \
+#     -t rocksdb-kv-coroutines .
+#
 # Run server (requires seccomp=unconfined or an io_uring-permitting seccomp
-# profile so the Linux kernel permits io_uring_setup):
+# profile so the Linux kernel permits io_uring_setup; falls back cleanly if blocked):
 #   docker run --rm --security-opt seccomp=unconfined \
 #     -p 50051:50051 -p 8080:8080 -p 6379:6379 \
 #     -v rocksdb-kv-data:/data \
@@ -22,43 +28,37 @@
 #   docker run --rm --security-opt seccomp=unconfined rocksdb-kv-coroutines-bench \
 #     /app/run_verify.sh
 
-FROM rust:1-trixie AS builder
+ARG FOLLY_BASE_IMAGE=ghcr.io/tnhcdata/rocksdb-uring-folly-base:v0.55.0
 
-ENV DEBIAN_FRONTEND=noninteractive
+FROM ${FOLLY_BASE_IMAGE} AS builder
+
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git \
-    build-essential \
-    cmake ninja-build python3 python3-pip pkg-config patchelf \
-    wget \
-    libssl-dev liburing-dev \
-    zlib1g-dev libbz2-dev autoconf automake libtool \
-    clang libclang-dev llvm \
-    protobuf-compiler \
-    && rm -rf /var/lib/apt/lists/*
-
-# Build Folly + liburing >= 2.15 using rust-rocksdb v0.55.0's official script.
-RUN git clone --depth 1 --branch v0.55.0 https://github.com/zaidoon1/rust-rocksdb.git /opt/rust-rocksdb \
- && cd /opt/rust-rocksdb \
- && (git submodule update --init --recursive --depth 1 || git submodule update --init --recursive) \
- && ROCKSDB_FOLLY_SCRATCH_DIR=/opt/folly-build ./scripts/build_folly.sh
-
-ENV ROCKSDB_FOLLY_INSTALL_PATH=/opt/folly-build/installed
-# Align RocksDB's Folly MallocImpl.h with libfolly.a's ELF weak symbols.
-ENV CXXFLAGS="-DFOLLY_HAVE_WEAK_SYMBOLS=1"
-
 WORKDIR /app
+
+# Cache dependency + C++ bridge compilation separately from Rust application source.
 COPY Cargo.toml Cargo.lock* build.rs ./
 COPY proto ./proto
 COPY cpp ./cpp
-COPY src ./src
-COPY tests ./tests
-COPY examples ./examples
+RUN mkdir -p src \
+ && echo "pub fn _dummy() {}" > src/lib.rs \
+ && echo "fn main() {}" > src/main.rs \
+ && if [ -f /opt/folly-build/liburing-prefix.txt ]; then \
+      LIBURING_PREFIX="$(cat /opt/folly-build/liburing-prefix.txt)"; \
+      export PKG_CONFIG_PATH="$LIBURING_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"; \
+      export CPATH="$LIBURING_PREFIX/include:${CPATH:-}"; \
+      export LIBRARY_PATH="$LIBURING_PREFIX/lib:${LIBRARY_PATH:-}"; \
+      export LD_LIBRARY_PATH="$LIBURING_PREFIX/lib:${LD_LIBRARY_PATH:-}"; \
+      export RUSTFLAGS="-C link-arg=-Wl,-rpath,$LIBURING_PREFIX/lib"; \
+    fi; \
+    cargo build --release --features io-uring-coroutines \
+ && rm -rf src
 
+COPY src ./src
 # Wire liburing >= 2.15 from build_folly.sh's liburing-prefix.txt so librocksdb and
 # libfolly agree on the exact same liburing headers and shared library.
-RUN if [ -f /opt/folly-build/liburing-prefix.txt ]; then \
+RUN touch src/lib.rs src/main.rs \
+ && if [ -f /opt/folly-build/liburing-prefix.txt ]; then \
       LIBURING_PREFIX="$(cat /opt/folly-build/liburing-prefix.txt)"; \
       export PKG_CONFIG_PATH="$LIBURING_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"; \
       export CPATH="$LIBURING_PREFIX/include:${CPATH:-}"; \
@@ -79,6 +79,9 @@ RUN mkdir -p /opt/runtime/bin /opt/runtime/lib \
 
 # Optional benchmark & verification stage (`docker build -f Dockerfile.io-uring-coroutines --target bench`).
 FROM builder AS bench
+
+COPY tests ./tests
+COPY examples ./examples
 
 RUN if [ -f /opt/folly-build/liburing-prefix.txt ]; then \
       LIBURING_PREFIX="$(cat /opt/folly-build/liburing-prefix.txt)"; \
@@ -131,5 +134,10 @@ ENV KV_GRPC_ADDR=0.0.0.0:50051 \
     KV_DATA_DIR=/data
 
 VOLUME ["/data"]
+
+LABEL org.opencontainers.image.title="rocksdb-kv" \
+      org.opencontainers.image.source="https://github.com/tnhcdata/rocksdb-uring" \
+      org.opencontainers.image.description="Multi-protocol (gRPC + HTTP/1.1 + RESP2) RocksDB KV server with Linux io_uring Folly coroutines" \
+      org.opencontainers.image.licenses="MIT"
 
 ENTRYPOINT ["/usr/local/bin/rocksdb-kv"]

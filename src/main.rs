@@ -48,6 +48,7 @@ const DEFAULT_DATA_DIR: &str = "./data";
 #[derive(Debug, Parser)]
 #[command(
     name = "rocksdb-kv",
+    version,
     about = "Multi-protocol (gRPC + HTTP/1.1 + RESP2) RocksDB KV server"
 )]
 struct Cli {
@@ -134,7 +135,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!(
-        "rocksdb-kv listening on grpc={} http={} resp={} | data_dir={} | workers=({},{},{}) | direct_reads={} direct_flush_compaction={} fill_cache={} verify_checksums={} sync_writes={} disable_wal={} | coalesce_multiget={} io_uring_multiget={} io_uring_coroutines={} read_path_mode={}",
+        "rocksdb-kv v{} listening on grpc={} http={} resp={} | data_dir={} | workers=({},{},{}) | direct_reads={} direct_flush_compaction={} fill_cache={} verify_checksums={} sync_writes={} disable_wal={} | coalesce_multiget={} io_uring_multiget={} io_uring_coroutines={} read_path_mode={}",
+        env!("CARGO_PKG_VERSION"),
         fmt_listener(&grpc_listener),
         fmt_listener(&http_listener),
         fmt_listener(&resp_listener),

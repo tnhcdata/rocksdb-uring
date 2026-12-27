@@ -66,18 +66,21 @@ All options can be passed either as CLI flags (`--flag value` or `--flag=true|fa
 
 ### Docker
 
+Pre-built multi-arch (`linux/amd64`, `linux/arm64`) images compiled with `--features io-uring-coroutines` are published to GHCR on every `vX.Y.Z` release tag:
+
 ```bash
-# Build slim runtime image (~121 MB, compiled with --features io-uring-multiget)
-docker build -t rocksdb-kv .
-
-# Or build with Folly C++20 coroutines + liburing >= 2.15 (--features io-uring-coroutines)
-docker build -f Dockerfile.io-uring-coroutines -t rocksdb-kv-coroutines .
-
-# Run (seccomp=unconfined or an io_uring-permitting seccomp profile enables io_uring_setup)
+# Run pre-built image from GHCR (seccomp=unconfined or an io_uring-permitting seccomp
+# profile enables io_uring_setup; falls back cleanly to sync reads if blocked)
 docker run --rm --security-opt seccomp=unconfined \
   -p 50051:50051 -p 8080:8080 -p 6379:6379 \
   -v rocksdb-kv-data:/data \
-  rocksdb-kv
+  ghcr.io/tnhcdata/rocksdb-uring:latest
+
+# Build locally with Folly C++20 coroutines + liburing >= 2.15 (--features io-uring-coroutines)
+docker build -f Dockerfile.io-uring-coroutines -t rocksdb-kv-coroutines .
+
+# Or build locally with thread-local io_uring MultiGet only (--features io-uring-multiget, ~121 MB)
+docker build -t rocksdb-kv .
 ```
 
 ## Benchmarking (`examples/bench_kv` & `examples/bench_handoff.rs`)

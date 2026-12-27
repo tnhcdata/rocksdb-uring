@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  CARGO_TERM_COLOR: always
+  REGISTRY: ghcr.io
+
+jobs:
+  lint:
+    name: Format & Clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev liburing-dev pkg-config protobuf-compiler
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (default features)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Clippy (io-uring-multiget)
+        run: cargo clippy --all-targets --features io-uring-multiget -- -D warnings
+
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default (coalesce-multiget)
+            flags: ""
+          - name: no-default-features
+            flags: "--no-default-features"
+          - name: io-uring-multiget
+            flags: "--features io-uring-multiget"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev liburing-dev pkg-config protobuf-compiler
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test ${{ matrix.flags }}
+
+      - name: Check examples
+        run: cargo check --examples ${{ matrix.flags }}
+
+  docker-coroutines:
+    name: Docker (io-uring-coroutines)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check Folly base image availability
+        id: base
+        run: |
+          set -euo pipefail
+          BASE_IMAGE="$(awk -F= '/^ARG FOLLY_BASE_IMAGE=/ {print $2; exit}' Dockerfile.io-uring-coroutines)"
+          echo "image=${BASE_IMAGE}" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "${BASE_IMAGE}" >/dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Base image ${BASE_IMAGE} is not yet published. Run the 'Build Folly Base Image' workflow to enable coroutines CI verification."
+          fi
+
+      - name: Build coroutines verification stage
+        if: steps.base.outputs.available == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.io-uring-coroutines
+          target: bench
+          load: true
+          tags: rocksdb-uring:ci-bench
+          cache-from: type=gha,scope=coroutines-amd64
+          cache-to: type=gha,scope=coroutines-amd64,mode=max
+
+      - name: Run coroutines test suite in container
+        if: steps.base.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          docker run --rm \
+            --security-opt seccomp=unconfined \
+            -v "${TMP_DIR}:/tmp" \
+            rocksdb-uring:ci-bench \
+            /app/run_verify.sh
+
+      - name: Build coroutines runtime image
+        if: steps.base.outputs.available == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.io-uring-coroutines
+          target: runtime
+          load: true
+          tags: rocksdb-uring:ci-runtime
+          cache-from: type=gha,scope=coroutines-amd64
+          cache-to: type=gha,scope=coroutines-amd64,mode=max
+
+      - name: Smoke test runtime container
+        if: steps.base.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          EXPECTED_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          DATA_DIR="$(mktemp -d)"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              docker logs rocksdb-kv-ci-smoke || true
+            fi
+            docker rm -f rocksdb-kv-ci-smoke >/dev/null 2>&1 || true
+            rm -rf "$DATA_DIR"
+          }
+          trap cleanup EXIT
+
+          VERSION_OUT="$(docker run --rm rocksdb-uring:ci-runtime --version)"
+          echo "Binary version: ${VERSION_OUT}"
+          grep -Fq "${EXPECTED_VERSION}" <<< "${VERSION_OUT}"
+
+          docker run -d --name rocksdb-kv-ci-smoke \
+            --security-opt seccomp=unconfined \
+            -p 127.0.0.1:18080:8080 \
+            -v "${DATA_DIR}:/data" \
+            rocksdb-uring:ci-runtime \
+            --grpc-addr off --resp-addr off --http-addr 0.0.0.0:8080
+
+          HEALTH=""
+          for _ in $(seq 1 30); do
+            if HEALTH="$(curl -fsS http://127.0.0.1:18080/health 2>/dev/null)"; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          echo "Health response: ${HEALTH}"
+          test -n "${HEALTH}"
+          grep -Fq '"status":"ok"' <<< "${HEALTH}"
+          grep -Fq "\"version\":\"${EXPECTED_VERSION}\"" <<< "${HEALTH}"
+          grep -Fq '"io_uring_coroutines_active":true' <<< "${HEALTH}"
+          grep -Fq '"read_path_mode":"io_uring_coroutines"' <<< "${HEALTH}"
+
+          curl -fsS -X PUT --data-binary "hello-uring" http://127.0.0.1:18080/kv/smoke-key
+          GOT="$(curl -fsS http://127.0.0.1:18080/kv/smoke-key)"
+          test "${GOT}" = "hello-uring"
+          curl -fsS -X DELETE http://127.0.0.1:18080/kv/smoke-key

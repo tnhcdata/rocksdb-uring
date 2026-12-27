@@ -21,9 +21,7 @@ fn compile_async_bridge() {
 
     let rocksdb_include = env::var_os("DEP_ROCKSDB_INCLUDE")
         .map(PathBuf::from)
-        .expect(
-            "DEP_ROCKSDB_INCLUDE not set; ensure `rust-librocksdb-sys` is a direct dependency",
-        );
+        .expect("DEP_ROCKSDB_INCLUDE not set; ensure `rust-librocksdb-sys` is a direct dependency");
 
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let is_msvc = target_env == "msvc";

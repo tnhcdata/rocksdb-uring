@@ -1,0 +1,309 @@
+name: Release Docker Image
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  verify:
+    name: Verify tag & Cargo.toml version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      is_prerelease: ${{ steps.check.outputs.is_prerelease }}
+      image: ${{ steps.check.outputs.image }}
+      tags: ${{ steps.check.outputs.tags }}
+      created: ${{ steps.check.outputs.created }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate tag against Cargo.toml and Cargo.lock
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime, os, re, sys, tomllib
+
+          tag = os.environ["TAG"]
+          if not tag.startswith("v"):
+              sys.exit(f"Tag {tag!r} must start with 'v'")
+
+          version = tag[1:]
+          m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", version)
+          if not m:
+              sys.exit(f"Tag {tag!r} is not valid SemVer (expected vMAJOR.MINOR.PATCH[-prerelease])")
+
+          major, minor, patch, prerelease = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+
+          with open("Cargo.toml", "rb") as f:
+              cargo = tomllib.load(f)
+
+          pkg = cargo["package"]
+          pkg_name = pkg["name"]
+          cargo_version = pkg["version"]
+          if cargo_version != version:
+              sys.exit(
+                  f"Version mismatch: git tag is {tag} ({version}), "
+                  f"but Cargo.toml [package].version is {cargo_version!r}"
+              )
+
+          with open("Cargo.lock", "rb") as f:
+              lock = tomllib.load(f)
+
+          lock_versions = [
+              p["version"] for p in lock.get("package", []) if p.get("name") == pkg_name
+          ]
+          if lock_versions != [version]:
+              sys.exit(
+                  f"Cargo.lock mismatch for {pkg_name!r}: found {lock_versions}, expected [{version!r}]. "
+                  f"Run `cargo check` and commit the updated Cargo.lock before tagging."
+              )
+
+          image = f"{os.environ['REGISTRY']}/{os.environ['IMAGE_NAME'].lower()}"
+          tags = [f"{image}:{version}"]
+          if prerelease is None:
+              tags.append(f"{image}:{major}.{minor}")
+              if major >= 1:
+                  tags.append(f"{image}:{major}")
+              tags.append(f"{image}:latest")
+
+          created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={version}\n")
+              out.write(f"is_prerelease={'true' if prerelease is not None else 'false'}\n")
+              out.write(f"image={image}\n")
+              out.write(f"created={created}\n")
+              out.write("tags<<EOF\n")
+              for t in tags:
+                  out.write(f"{t}\n")
+              out.write("EOF\n")
+
+          print(f"Verified {tag} == Cargo.toml ({cargo_version}) == Cargo.lock")
+          print("Target image tags:")
+          for t in tags:
+              print(f"  - {t}")
+          PY
+
+  build:
+    name: Build & smoke-test (${{ matrix.arch }})
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build local image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.io-uring-coroutines
+          target: runtime
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: rocksdb-uring:smoke
+          labels: |
+            org.opencontainers.image.title=rocksdb-kv
+            org.opencontainers.image.description=Multi-protocol (gRPC + HTTP/1.1 + RESP2) RocksDB KV server with Linux io_uring Folly coroutines
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ needs.verify.outputs.created }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=coroutines-${{ matrix.arch }}
+          cache-to: type=gha,scope=coroutines-${{ matrix.arch }},mode=max
+
+      - name: Smoke test container (${{ matrix.arch }})
+        env:
+          EXPECTED_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          DATA_DIR="$(mktemp -d)"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              docker logs rocksdb-kv-smoke || true
+            fi
+            docker rm -f rocksdb-kv-smoke >/dev/null 2>&1 || true
+            rm -rf "$DATA_DIR"
+          }
+          trap cleanup EXIT
+
+          VERSION_OUT="$(docker run --rm rocksdb-uring:smoke --version)"
+          echo "Binary version: ${VERSION_OUT}"
+          grep -Fq "${EXPECTED_VERSION}" <<< "${VERSION_OUT}"
+
+          docker run -d --name rocksdb-kv-smoke \
+            --security-opt seccomp=unconfined \
+            -p 127.0.0.1:18080:8080 \
+            -v "${DATA_DIR}:/data" \
+            rocksdb-uring:smoke \
+            --grpc-addr off --resp-addr off --http-addr 0.0.0.0:8080
+
+          HEALTH=""
+          for _ in $(seq 1 30); do
+            if HEALTH="$(curl -fsS http://127.0.0.1:18080/health 2>/dev/null)"; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          echo "Health response: ${HEALTH}"
+          test -n "${HEALTH}"
+          grep -Fq '"status":"ok"' <<< "${HEALTH}"
+          grep -Fq "\"version\":\"${EXPECTED_VERSION}\"" <<< "${HEALTH}"
+          grep -Fq '"io_uring_coroutines_active":true' <<< "${HEALTH}"
+          grep -Fq '"read_path_mode":"io_uring_coroutines"' <<< "${HEALTH}"
+
+          curl -fsS -X PUT --data-binary "hello-uring" http://127.0.0.1:18080/kv/smoke-key
+          GOT="$(curl -fsS http://127.0.0.1:18080/kv/smoke-key)"
+          test "${GOT}" = "hello-uring"
+          curl -fsS -X DELETE http://127.0.0.1:18080/kv/smoke-key
+
+      - name: Push verified image by digest
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.io-uring-coroutines
+          target: runtime
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ needs.verify.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.title=rocksdb-kv
+            org.opencontainers.image.description=Multi-protocol (gRPC + HTTP/1.1 + RESP2) RocksDB KV server with Linux io_uring Folly coroutines
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ needs.verify.outputs.created }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=coroutines-${{ matrix.arch }}
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.push.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Merge manifest & create GitHub Release
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: release-digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifest
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          TAGS: ${{ needs.verify.outputs.tags }}
+        run: |
+          set -euo pipefail
+          TAG_ARGS=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && TAG_ARGS+=(-t "$tag")
+          done <<< "$TAGS"
+
+          cd /tmp/digests
+          SOURCES=()
+          for f in *; do
+            SOURCES+=("${IMAGE}@sha256:${f}")
+          done
+
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
+          docker buildx imagetools inspect "${IMAGE}:${{ needs.verify.outputs.version }}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          IMAGE: ${{ needs.verify.outputs.image }}
+          IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=()
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            PRERELEASE_FLAG+=(--prerelease)
+          fi
+
+          NOTES="$(cat <<EOF
+          ### Docker Image (\`linux/amd64\`, \`linux/arm64\`, \`--features io-uring-coroutines\`)
+
+          \`\`\`bash
+          docker pull ${IMAGE}:${VERSION}
+
+          docker run --rm --security-opt seccomp=unconfined \\
+            -p 50051:50051 -p 8080:8080 -p 6379:6379 \\
+            -v rocksdb-kv-data:/data \\
+            ${IMAGE}:${VERSION}
+          \`\`\`
+          EOF
+          )"
+
+          gh release create "${TAG}" \
+            --verify-tag \
+            --title "${TAG}" \
+            --notes "${NOTES}" \
+            --generate-notes \
+            "${PRERELEASE_FLAG[@]}"

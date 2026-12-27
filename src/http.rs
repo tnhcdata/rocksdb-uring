@@ -23,7 +23,8 @@ fn map_error(err: StoreError) -> Response {
 
 async fn health(State(store): State<KvStore>) -> Response {
     let body = format!(
-        r#"{{"status":"ok","io_uring_multiget_feature":{},"io_uring_coroutines_feature":{},"coroutines_compiled":{},"io_uring_coroutines_active":{},"read_path_mode":"{}"}}"#,
+        r#"{{"status":"ok","version":"{}","io_uring_multiget_feature":{},"io_uring_coroutines_feature":{},"coroutines_compiled":{},"io_uring_coroutines_active":{},"read_path_mode":"{}"}}"#,
+        env!("CARGO_PKG_VERSION"),
         cfg!(feature = "io-uring-multiget"),
         cfg!(feature = "io-uring-coroutines"),
         KvStore::compiled_with_coroutines(),

@@ -73,7 +73,11 @@ impl HttpHarness {
         let head = std::str::from_utf8(&raw[..split]).expect("utf8 headers");
         let (status_line, headers) = head.split_once("\r\n").unwrap_or((head, ""));
         let resp_body = raw[split + 4..].to_vec();
-        (status_line.to_string(), headers.to_ascii_lowercase(), resp_body)
+        (
+            status_line.to_string(),
+            headers.to_ascii_lowercase(),
+            resp_body,
+        )
     }
 
     async fn stop(mut self) {
@@ -94,7 +98,14 @@ async fn health_binary_roundtrip_empty_value_and_delete() {
     assert_eq!(status, "HTTP/1.1 200 OK");
     assert!(headers.contains("content-type: application/json"));
     let health_json = std::str::from_utf8(&body).expect("utf8 health json");
-    assert!(health_json.contains(r#""status":"ok""#), "body={health_json}");
+    assert!(
+        health_json.contains(r#""status":"ok""#),
+        "body={health_json}"
+    );
+    assert!(
+        health_json.contains(&format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"))),
+        "body={health_json}"
+    );
     assert!(
         health_json.contains(&format!(
             r#""io_uring_multiget_feature":{}"#,
