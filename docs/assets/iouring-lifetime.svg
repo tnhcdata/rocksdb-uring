@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 326" width="760" height="326" role="img" aria-label="Three-phase io_uring buffer lifetime and cancellation safety diagram showing submit on Tokio, in-flight NVMe DMA surviving Rust future drops, and strict teardown order in OnComplete">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 16px; font-weight: 600; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; fill: #475569; }
+      .step-num { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 11px; font-weight: 600; fill: #0f172a; }
+      .node-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #0f172a; }
+      .node-sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 10.5px; fill: #334155; }
+      .danger-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 11.5px; font-weight: 600; fill: #b91c1c; }
+      .frame { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1; stroke-dasharray: 4 3; }
+      .box-blue { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.25; }
+      .box-purple { fill: #f5f3ff; stroke: #7c3aed; stroke-width: 1.25; }
+      .box-orange { fill: #fff7ed; stroke: #ea580c; stroke-width: 1.25; }
+      .box-cyan { fill: #ecfeff; stroke: #0891b2; stroke-width: 1.25; }
+      .box-danger { fill: #fef2f2; stroke: #dc2626; stroke-width: 1.25; }
+      .wire { fill: none; stroke: #334155; stroke-width: 1.3; }
+      .wire-danger { fill: none; stroke: #dc2626; stroke-width: 1.3; stroke-dasharray: 4 3; }
+    </style>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1 1 L7 4 L1 7" fill="none" stroke="#334155" stroke-width="1.4" />
+    </marker>
+    <marker id="arr-dng" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1 1 L7 4 L1 7" fill="none" stroke="#dc2626" stroke-width="1.4" />
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="758" height="324" rx="12" />
+
+  <!-- Header -->
+  <text class="title" x="24" y="30">io_uring Buffer Lifetime &amp; Cancellation Safety</text>
+  <text class="subtitle" x="24" y="48">Heap-owned C++ request outlives dropped Rust futures and enforces strict teardown order</text>
+
+  <g transform="translate(12, 62)">
+    <!-- Background frames first so inter-phase wires & arrowheads stay visible -->
+    <rect class="frame" x="4" y="4" width="222" height="172" rx="8" />
+    <text class="step-num" x="16" y="23">1. Submit (Tokio thread)</text>
+
+    <rect class="frame" x="252" y="4" width="222" height="172" rx="8" />
+    <text class="step-num" x="264" y="23">2. In-flight DMA (Kernel / NVMe)</text>
+
+    <rect class="frame" x="500" y="4" width="232" height="172" rx="8" />
+    <text class="step-num" x="512" y="23">3. OnComplete (EventBase thread)</text>
+
+    <!-- Phase 1 boxes -->
+    <rect class="box-blue" x="16" y="34" width="198" height="48" rx="6" />
+    <text class="node-title" x="115" y="54" text-anchor="middle">Box&lt;oneshot::Sender&gt; + Arc&lt;DB&gt;</text>
+    <text class="node-sub" x="115" y="70" text-anchor="middle">Escaped via into_raw() to C++</text>
+
+    <rect class="box-purple" x="16" y="104" width="198" height="60" rx="6" />
+    <text class="node-title" x="115" y="123" text-anchor="middle">Heap AsyncRequest</text>
+    <text class="node-sub" x="115" y="139" text-anchor="middle">Owns key, PinnableSlice, Status</text>
+    <text class="node-sub" x="115" y="154" text-anchor="middle">Tokio task suspends on rx.await</text>
+
+    <!-- Phase 2 boxes -->
+    <rect class="box-orange" x="264" y="34" width="198" height="54" rx="6" />
+    <text class="node-title" x="363" y="54" text-anchor="middle">C++20 coroutine frame</text>
+    <text class="node-sub" x="363" y="70" text-anchor="middle">Holds aligned O_DIRECT buffer</text>
+
+    <rect class="box-cyan" x="264" y="110" width="198" height="54" rx="6" />
+    <text class="node-title" x="363" y="130" text-anchor="middle">NVMe DMA -&gt; pinned buffer</text>
+    <text class="node-sub" x="363" y="146" text-anchor="middle">Buffer cannot move or free yet</text>
+
+    <!-- Phase 3 boxes -->
+    <rect class="box-purple" x="512" y="34" width="208" height="36" rx="6" />
+    <text class="node-sub" x="616" y="56" text-anchor="middle">1) cb(): copy Bytes, tx.send()</text>
+
+    <rect class="box-orange" x="512" y="84" width="208" height="36" rx="6" />
+    <text class="node-sub" x="616" y="106" text-anchor="middle">2) self.reset(): unpin PinnableSlice</text>
+
+    <rect class="box-blue" x="512" y="134" width="208" height="34" rx="6" />
+    <text class="node-sub" x="616" y="155" text-anchor="middle">3) release_db(): drop Arc&lt;DB&gt; last</text>
+
+    <!-- Cancellation Callout -->
+    <rect class="box-danger" x="128" y="198" width="480" height="50" rx="6" />
+    <text class="danger-title" x="368" y="218" text-anchor="middle">If Tokio Future drops early (client disconnect)</text>
+    <text class="node-sub" x="368" y="236" text-anchor="middle">Only rx drops; C++ request + DMA buffer stay alive until step 3 discards the result</text>
+
+    <!-- Wires on top -->
+    <path class="wire" d="M115 82 L115 102" marker-end="url(#arr)" />
+    <path class="wire" d="M214 134 L262 134" marker-end="url(#arr)" />
+    <path class="wire" d="M363 88 L363 108" marker-end="url(#arr)" />
+    <path class="wire" d="M462 137 L486 137 L486 52 L510 52" marker-end="url(#arr)" />
+    <path class="wire" d="M616 70 L616 82" marker-end="url(#arr)" />
+    <path class="wire" d="M616 120 L616 132" marker-end="url(#arr)" />
+    <path class="wire-danger" d="M363 164 L363 196" marker-end="url(#arr-dng)" />
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+target/
+.folly-build/
+data/
+.git/
+docs/
+*.db
+*.sst
+*.log
+.DS_Store

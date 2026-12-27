@@ -1,0 +1,132 @@
+syntax = "proto3";
+
+package kv.v1;
+
+// Binary-only key-value service wrapping a single RocksDB instance.
+// All keys and values are opaque byte sequences; no schema or serialization
+// format is assumed by the service.
+service Kv {
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc MultiGet(MultiGetRequest) returns (MultiGetResponse);
+
+  rpc Put(PutRequest) returns (Empty);
+  rpc Delete(DeleteRequest) returns (Empty);
+  // Atomic write batch of puts, point deletes, and range deletes.
+  rpc WriteBatch(WriteBatchRequest) returns (Empty);
+
+  // Server-streamed range/prefix scan returned in bounded chunks.
+  rpc Scan(ScanRequest) returns (stream ScanChunk);
+
+  // Admin maintenance operations.
+  rpc Flush(Empty) returns (Empty);
+  rpc Compact(Empty) returns (Empty);
+}
+
+message Empty {}
+
+message ReadOpts {
+  // Whether to populate the RocksDB block cache on misses.
+  // Inherits server default (true) for Get/MultiGet and defaults to false for Scan when unset.
+  optional bool fill_cache = 1;
+  // Whether to verify SST block checksums. Inherits server default (true) when unset.
+  optional bool verify_checksums = 2;
+}
+
+message WriteOpts {
+  // Fsync the WAL before returning. Inherits server default (false = async WAL) when unset.
+  optional bool sync = 1;
+  // Bypass the WAL entirely (faster bulk loads, non-durable on crash).
+  // Inherits server default (false) when unset.
+  optional bool disable_wal = 2;
+}
+
+message GetRequest {
+  bytes key = 1;
+  ReadOpts opts = 2;
+}
+
+message GetResponse {
+  // Unset when the key does not exist; set (including empty b"") when present.
+  optional bytes value = 1;
+}
+
+message MultiGetRequest {
+  repeated bytes keys = 1;
+  // Set true if `keys` are already sorted in lexicographical order to skip
+  // RocksDB's internal sort step.
+  bool sorted = 2;
+  ReadOpts opts = 3;
+}
+
+message MultiGetItem {
+  // Unset when not found (and `error` is empty).
+  optional bytes value = 1;
+  // Non-empty if RocksDB reported a per-key error.
+  string error = 2;
+}
+
+message MultiGetResponse {
+  // Positional 1:1 correspondence with `MultiGetRequest.keys`.
+  repeated MultiGetItem items = 1;
+}
+
+message PutRequest {
+  bytes key = 1;
+  bytes value = 2;
+  WriteOpts opts = 3;
+}
+
+message DeleteRequest {
+  bytes key = 1;
+  WriteOpts opts = 2;
+}
+
+message PutOp {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message KeyRange {
+  // Inclusive lower bound.
+  bytes start = 1;
+  // Exclusive upper bound (must be strictly greater than `start`).
+  bytes end = 2;
+}
+
+message WriteOp {
+  oneof op {
+    PutOp put = 1;
+    bytes delete_key = 2;
+    KeyRange delete_range = 3;
+  }
+}
+
+message WriteBatchRequest {
+  repeated WriteOp ops = 1;
+  WriteOpts opts = 2;
+}
+
+message ScanRequest {
+  // Inclusive lower bound; empty means beginning of keyspace.
+  bytes start_key = 1;
+  // Exclusive upper bound; empty means end of keyspace.
+  bytes end_key = 2;
+  // Optional key prefix; combined with start_key/end_key when both are set.
+  bytes prefix = 3;
+  // Iterate in descending lexicographical order.
+  bool reverse = 4;
+  // Maximum number of pairs to return; 0 means unbounded.
+  uint32 limit = 5;
+  // When true, values are omitted (empty bytes) without copying them from RocksDB.
+  bool keys_only = 6;
+  ReadOpts opts = 7;
+}
+
+message KvPair {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message ScanChunk {
+  repeated KvPair items = 1;
+}

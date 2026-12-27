@@ -1,0 +1,6 @@
+/target/
+/.folly-build/
+/data/
+.DS_Store
+*.db
+/bench_kv*

@@ -1,0 +1,51 @@
+[workspace]
+
+[package]
+name = "rocksdb-kv"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/tnhcdata/rocksdb-uring"
+description = "Multi-protocol (gRPC + HTTP/1.1 + RESP2) binary KV server wrapping RocksDB with flume worker pools, coalesced MultiGet, and optional Linux io_uring / Folly coroutine reads"
+
+[features]
+default = ["coalesce-multiget"]
+# Coalesce concurrent single-key Get requests sitting in the worker queue into
+# one native RocksDB batched MultiGet call (zero artificial wait).
+coalesce-multiget = []
+# Linux-only: enables RocksDB's thread-local liburing io_uring rings inside
+# MultiGet and iterator prefetching (no Folly / C++20 coroutines required).
+io-uring-multiget = ["rust-rocksdb/io-uring", "rust-librocksdb-sys/io-uring"]
+# Linux-only: enables liburing + Folly C++20 coroutines so KvStore::get and
+# KvStore::multi_get dispatch directly to RocksDB's DB::GetAsync / DB::MultiGetAsync
+# on the RocksDBAsyncRead IoUringBackend executor (no flume read worker pool).
+# Requires ROCKSDB_FOLLY_INSTALL_PATH built via rust-rocksdb's scripts/build_folly.sh.
+io-uring-coroutines = [
+    "io-uring-multiget",
+    "rust-rocksdb/coroutines",
+    "rust-rocksdb/raw-ptr",
+    "rust-librocksdb-sys/coroutines",
+    "dep:libc",
+]
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+bytes = "1"
+clap = { version = "4", features = ["derive", "env"] }
+flume = "0.12"
+futures-core = "0.3"
+libc = { version = "0.2", optional = true }
+prost = "0.14"
+rust-librocksdb-sys = { version = "0.50.0", default-features = false, features = ["static", "bindgen-runtime"] }
+rust-rocksdb = { version = "0.55.0", default-features = false, features = ["lz4", "zstd", "snappy", "bindgen-runtime"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "net", "io-util"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+
+[build-dependencies]
+cc = "1"
+tonic-prost-build = "0.14"
+
+[dev-dependencies]
+tempfile = "3"
