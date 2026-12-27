@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install system dependencies
         run: |
@@ -64,7 +64,7 @@ jobs:
             flags: "--features io-uring-multiget"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install system dependencies
         run: |
@@ -90,13 +90,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -117,7 +117,7 @@ jobs:
 
       - name: Build coroutines verification stage
         if: steps.base.outputs.available == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.io-uring-coroutines
@@ -141,7 +141,7 @@ jobs:
 
       - name: Build coroutines runtime image
         if: steps.base.outputs.available == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.io-uring-coroutines
@@ -149,7 +149,6 @@ jobs:
           load: true
           tags: rocksdb-uring:ci-runtime
           cache-from: type=gha,scope=coroutines-amd64
-          cache-to: type=gha,scope=coroutines-amd64,mode=max
 
       - name: Smoke test runtime container
         if: steps.base.outputs.available == 'true'
